@@ -1,0 +1,18 @@
+{
+  "name": "anygrid",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "node build.ts",
+    "check": "tsc --noEmit",
+    "test": "node test/score.test.ts && node test/engine.test.ts",
+    "bench": "node test/bench.ts"
+  },
+  "devDependencies": {
+    "@fontsource/zen-maru-gothic": "^5.3.2",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

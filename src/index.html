@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>AnyGrid – Sudoku in any size</title>
+<meta name="claude:search" content="Spielbares Sudoku auf Deutsch mit frei wählbarer Rastergröße von 4×4 bis 12×12, auch 11×11 mit unregelmäßigen Gebieten (Jigsaw). Drei Modi: klassisch, Killer mit Summenkäfigen und Kropki mit Punkten. Vier Schwierigkeitsstufen von einfach bis Experte, dazu Notizen, drei Tipps, Rückgängig, Timer, Fehlerzähler, Punkte mit Siegesübersicht, frei belegbare Tasten und wählbare Hintergründe.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2b3f9e">
+<!--WEB-->
+<style>/*FONTS*//*CSS*/</style>
+</head>
+<body>
+<header>
+  <div class="name"><svg class="logo" viewBox="0 0 48 48" aria-hidden="true"><rect width="48" height="48" rx="11" fill="#fff"/><path fill="#e2472b" d="M24 9h7.5v15H24zM31.5 16.5H39V24h-7.5z"/><path fill="none" stroke="#1b2a70" stroke-width="2" d="M9 9h30v30H9zM16.5 9v30M24 9v30M31.5 9v30M9 16.5h30M9 24h30M9 31.5h30"/></svg><div><h1>AnyGrid</h1><p id="what"></p></div></div>
+  <nav>
+    <button type="button" class="round" id="install" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 9h16M12 11.5v5M9.500 14.300l2.500 2.500 2.500-2.500"/></svg></button>
+    <button type="button" class="round" id="openhelp" aria-label="Regeln" title="Regeln"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8.500 9a3.500 3.500 0 117 0c0 2.500-3.500 2.700-3.500 5.500M12 18.800v.2"/></svg></button>
+    <button type="button" class="round" id="openprefs" aria-label="Einstellungen" title="Einstellungen"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9M16 4.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5zM8 14.500a2.500 2.500 0 100 5 2.500 2.500 0 000-5z"/></svg></button>
+  </nav>
+</header>
+<main>
+  <section class="board" id="boardwrap">
+    <svg id="board" tabindex="0" role="application" aria-label="Spielfeld. Pfeiltasten bewegen, Zahlen eintragen."></svg>
+    <div class="cover" id="cover" hidden></div>
+  </section>
+  <aside>
+    <div class="status">
+      <div><span>Fortschritt</span><b id="filled"></b></div>
+      <div id="errbox"><span>Fehler</span><b id="errors" aria-live="polite"></b></div>
+      <div><span>Zeit</span><b id="time" role="timer"></b></div>
+      <button type="button" class="round" id="pause" aria-label="Pause"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    </div>
+    <div class="tools">
+      <button type="button" class="round" id="undo" aria-label="Rückgängig"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4.500V10h5.500M4.600 10a8 8 0 111.200 7.500"/></svg></button>
+      <button type="button" class="round" id="redo" aria-label="Wiederholen"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4.500V10h-5.500M19.400 10a8 8 0 10-1.200 7.500"/></svg></button>
+      <button type="button" class="round" id="erase" aria-label="Radiergummi"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 19L3.500 13.500 13 4l7 7-8 8zM8 9l7 7M9 19h11"/></svg></button>
+      <button type="button" class="round" id="notes" aria-label="Notizen" aria-pressed="false"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19zM13.500 6.500l4 4M14 20h6"/></svg><i class="tag" id="notestate" aria-hidden="true"></i></button>
+      <button type="button" class="round" id="hint" aria-label="Tipp"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17.500h6M10 21h4M9 17.500c0-3-3-4-3-8a6 6 0 0112 0c0 4-3 5-3 8"/></svg><i class="tag" id="tipsleft" aria-hidden="true"></i></button>
+    </div>
+    <p id="msg" role="status"></p>
+    <div id="pad" class="pad" role="group" aria-label="Zahlen"></div>
+    <button type="button" id="overview" hidden>Übersicht</button>
+    <button type="button" id="open" class="go">Neues Spiel</button>
+  </aside>
+</main>
+<dialog id="newgame" aria-labelledby="newtitle">
+  <form id="setup">
+    <h2 id="newtitle">Neues Spiel</h2>
+    <fieldset class="seg" id="modes"><legend>Modus</legend></fieldset>
+    <fieldset class="size"><legend>Raster <span id="shape"></span></legend>
+      <button type="button" id="smaller" aria-label="Raster kleiner">−</button>
+      <output id="size" aria-live="polite"></output>
+      <button type="button" id="larger" aria-label="Raster größer">+</button>
+    </fieldset>
+    <fieldset class="seg" id="levels"><legend>Schwierigkeit <span id="levelnote"></span></legend></fieldset>
+    <p id="replace">Das laufende Spiel wird dabei ersetzt.</p>
+    <div class="row"><button type="button" data-close>Abbrechen</button><button type="submit" id="new" class="go">Spiel starten</button></div>
+  </form>
+</dialog>
+<dialog id="prefs" aria-labelledby="prefstitle">
+  <h2 id="prefstitle">Einstellungen</h2>
+  <fieldset class="swatch"><legend>Farbe</legend><div id="colors"></div></fieldset>
+  <fieldset class="swatch"><legend>Muster</legend><div id="patterns"></div></fieldset>
+  <section id="hotkeys"><h3>Tasten</h3><p id="keyinfo" role="status"></p><div id="binds"></div></section>
+  <label class="pref"><b>Zeile, Spalte und Gebiet hervorheben</b><input type="checkbox" id="guide"></label>
+  <label class="pref"><span><b>Fehler sofort anzeigen</b><br>Falsche Zahlen werden rot und zählen. Beim dritten Fehler ist das Spiel verloren.</span><input type="checkbox" id="showerr"></label>
+  <div class="row"><button type="button" class="go" data-close>Fertig</button></div>
+</dialog>
+<dialog id="result" aria-labelledby="resulttitle">
+  <div class="scroll">
+    <div class="top"><h2 id="resulttitle">Gelöst!</h2><p><b id="points"></b> Punkte</p></div>
+    <div class="cols">
+      <div>
+        <h3>Punkte</h3><dl id="sumrows"></dl>
+        <h3>Deine Bestenliste</h3><p id="rankof"></p><dl id="rankrows"></dl>
+      </div>
+      <div><h3>Statistik</h3><dl id="statrows"></dl></div>
+    </div>
+  </div>
+  <div class="row"><button type="button" data-close>Raster ansehen</button><button type="button" id="resultnew" class="go">Neues Spiel</button></div>
+</dialog>
+<dialog id="help" aria-labelledby="helptitle">
+  <h2 id="helptitle">Regeln</h2>
+  <p id="rules"></p><p>Du hast drei Tipps und verlierst beim dritten Fehler. Punkte gibt es für Größe, Schwierigkeit und Tempo. Jeder Fehler und jeder Tipp kostet 10 Prozent.</p><p id="keys"></p>
+  <div class="row"><button type="button" class="go" data-close>Alles klar</button></div>
+</dialog>
+<script>/*JS*/</script>
+</body>
+</html>
