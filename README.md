@@ -11,7 +11,7 @@ Pick any grid from 4×4 to 12×12, including odd ones like 11×11, where irregul
 - **Three hints per game:** each one fills in the selected cell
 - **Three mistakes** end the game (can be turned off in the settings)
 - **Points and statistics** after every win, saved in your browser
-- **Settings:** English or German, colors and patterns, custom hotkeys
+- **Settings:** English or German, colors and patterns, custom hotkeys (the three keys right of 9 enter 10, 11 and 12)
 - **Installable:** add the website as an app on your computer or phone and play offline
 
 ## Development

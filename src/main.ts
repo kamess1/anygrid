@@ -31,8 +31,14 @@ let sel = -1, noting = false, paused = false, busy = false;
 // ---------- Einstellungen ----------
 const actions = ['notes', 'erase', 'hint', 'undo', 'redo'] as const;
 type Action = (typeof actions)[number];
-const KEYS: Record<Action, string> = { notes: 'n', erase: 'e', hint: 't', undo: 'z', redo: 'y' };
-interface Prefs { lang: Lang; errors: boolean; guide: boolean; keys: Record<Action, string>; color: Color; pattern: Pattern }
+const bigDigits = { d10: 10, d11: 11, d12: 12 } as const;
+type Key = Action | keyof typeof bigDigits;
+const bindable = [...actions, 'd10', 'd11', 'd12'] as const;
+type Keys = Record<Key, string>;
+// „code:“ meint die Taste an ihrem Platz, unabhängig von der Beschriftung: die zwei rechts neben der 0,
+// auf deutschen Tastaturen ß und ´, auf englischen - und =. Akzenttasten wie ´ melden kein Zeichen, nur ihren Platz.
+const KEYS: Keys = { notes: 'n', erase: 'e', hint: 't', undo: 'z', redo: 'y', d10: '0', d11: 'code:Minus', d12: 'code:Equal' };
+interface Prefs { lang: Lang; errors: boolean; guide: boolean; keys: Keys; color: Color; pattern: Pattern }
 const wallet = loadWallet();
 const prefs = loadPrefs();
 let t = TEXTS[prefs.lang];
@@ -49,8 +55,8 @@ function loadPrefs(): Prefs {
   };
 }
 /** Belegt eine Taste; hatte eine andere Funktion sie schon, tauschen beide. */
-function bind(keys: Record<Action, string>, a: Action, k: string): Action | undefined {
-  const other = (Object.keys(keys) as Action[]).find(x => x !== a && keys[x] === k);
+function bind(keys: Keys, a: Key, k: string, code = ''): Key | undefined {
+  const other = bindable.find(x => x !== a && (keys[x] === k || keys[x] === 'code:' + code));
   if (other) keys[other] = keys[a];
   keys[a] = k;
   return other;
@@ -64,7 +70,7 @@ function look() {
 look();
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', look);
 
-let justSet = -1, catching: Action | null = null;
+let justSet = -1, catching: Key | null = null;
 let wins: Win[] = [];
 // „1" auf großen Rastern: kurz warten, ob daraus 10, 11 oder 12 wird. Sonst zählte schon die 1 als Fehler.
 let waiting = 0;
@@ -75,7 +81,12 @@ const clock = (s: number) => (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + Str
 let told = () => '';
 const say = (f: (() => string) | '') => { told = f || (() => ''); $('msg').textContent = told(); };
 const openDialog = () => document.querySelector('dialog[open]');
-const keyName = (k: string) => (k === ' ' ? t.space : k.toUpperCase());
+let keyboard: Map<string, string> | null = null; // Beschriftung der Tasten, soweit der Browser sie verrät
+const keyName = (k: string) => {
+  if (k === ' ') return t.space;
+  const at = k.startsWith('code:') ? k.slice(5) : '', name = at ? keyboard?.get(at) ?? t.keyAt[at as 'Minus'] ?? at : k, up = name.toUpperCase();
+  return up.length === 1 ? up : name; // aus ß würde sonst SS
+};
 // Die Challenge hat einen eigenen Speicherplatz, damit das normale Spiel erhalten bleibt
 const save = () => { if (game) store.set(game.daily ? 'daily' : 'game', game); };
 
@@ -209,19 +220,24 @@ function showCover(text: string, buttons: [string, () => void][] = [], kind = ''
 }
 
 function showPrefs(info = t.keyInfo) {
-  const k = Object.fromEntries(actions.map(a => [a, keyName(prefs.keys[a])])) as Record<Action, string>;
-  for (const a of actions) {
+  const k = Object.fromEntries(bindable.map(a => [a, keyName(prefs.keys[a])])) as Keys, n = game?.p.size ?? 9;
+  for (const a of bindable) {
     const b = $('bind-' + a);
     b.textContent = catching === a ? '…' : k[a];
     b.classList.toggle('catching', catching === a);
     b.setAttribute('aria-label', `${t.actions[a]}: ${catching === a ? t.keyWaiting : k[a]}`);
+    if (a in bigDigits) {
+      const pad = document.getElementById('key' + bigDigits[a as keyof typeof bigDigits]);
+      if (pad) pad.title = k[a];
+      continue;
+    }
     $(a).title = `${t.actions[a]} (${k[a]})`;
     $(a).setAttribute('aria-label', t.actions[a]);
   }
   $('keyinfo').textContent = info;
   $<HTMLInputElement>('showerr').checked = prefs.errors;
   $<HTMLInputElement>('guide').checked = prefs.guide;
-  $('keys').textContent = t.keys(actions.map(a => `${k[a]} = ${t.actions[a]}`).join(', '), (game?.p.size ?? 9) > 9);
+  $('keys').textContent = t.keys(actions.map(a => `${k[a]} = ${t.actions[a]}`).join(', '), Object.entries(bigDigits).filter(([, d]) => d <= n).map(([a, d]) => `${k[a as Key]} = ${d}`).join(', '));
 }
 
 function render() {
@@ -549,7 +565,8 @@ $<HTMLInputElement>('color-' + prefs.color).checked = true;
 $<HTMLInputElement>('pattern-' + prefs.pattern).checked = true;
 
 // Tasten neu belegen
-for (const a of actions) {
+(navigator as { keyboard?: { getLayoutMap?(): Promise<Map<string, string>> } }).keyboard?.getLayoutMap?.().then(m => { keyboard = m; showPrefs(); }, () => {});
+for (const a of bindable) {
   const row = document.createElement('div'), b = document.createElement('button');
   b.type = 'button'; b.id = 'bind-' + a; b.className = 'bind';
   b.onclick = () => { b.focus(); catching = catching === a ? null : a; showPrefs(catching ? t.keyCatch(t.actions[a]) : undefined); };
@@ -565,13 +582,13 @@ $('prefs').addEventListener('keydown', e => {
   if (!catching || e.key === 'Tab') return;
   e.preventDefault();
   if (e.key === 'Escape') { catching = null; showPrefs(); return; }
-  const k = e.key.toLowerCase();
+  const k = e.key === 'Dead' && e.code ? 'code:' + e.code : e.key.toLowerCase();
   if (['shift', 'control', 'alt', 'meta', 'capslock'].includes(k)) return;
-  if (k.length !== 1 || /[0-9]/.test(k) || e.metaKey || e.ctrlKey) {
-    showPrefs(/^[0-9]$/.test(k) ? t.keyDigit : t.keyBad);
+  if ((k.length !== 1 && !k.startsWith('code:')) || /^[1-9]$/.test(k) || e.metaKey || e.ctrlKey) {
+    showPrefs(/^[1-9]$/.test(k) ? t.keyDigit : t.keyBad);
     return;
   }
-  const a = catching, other = bind(prefs.keys, a, k);
+  const a = catching, other = bind(prefs.keys, a, k, e.code);
   catching = null; store.set('prefs', prefs);
   showPrefs(other ? t.keySwapped(t.actions[other], keyName(prefs.keys[other])) : t.saved);
 });
@@ -586,11 +603,16 @@ document.addEventListener('keydown', e => {
   }
   if (e.altKey) return;
   const move = { arrowup: -n, arrowdown: n, arrowleft: -1, arrowright: 1 }[k];
-  const act = actions.find(a => prefs.keys[a] === k);
-  if (act) {
+  if (waiting && /^[0-2]$/.test(k) && Number(k) + 10 <= n) { e.preventDefault(); forget(); put(10 + Number(k)); return; }
+  const act = bindable.find(a => prefs.keys[a] === k) ?? (e.shiftKey ? undefined : bindable.find(a => prefs.keys[a] === 'code:' + e.code));
+  if (act && act in bigDigits) {
+    e.preventDefault();
+    if (k === ' ') svg.focus({ preventScroll: true });
+    if (!e.repeat) put(bigDigits[act as keyof typeof bigDigits]);
+  } else if (act) {
     e.preventDefault();
     if (k === ' ') svg.focus({ preventScroll: true }); // sonst drückt die Leertaste den zuletzt benutzten Knopf
-    if (!e.repeat || act === 'undo' || act === 'redo') DO[act]();
+    if (!e.repeat || act === 'undo' || act === 'redo') DO[act as Action]();
   } else if (move !== undefined) {
     if (!active()) return;
     e.preventDefault();
@@ -601,15 +623,15 @@ document.addEventListener('keydown', e => {
     else sel = (sel + move + n * n) % (n * n);
     svg.focus({ preventScroll: true });
     render();
-  } else if (/^[0-9]$/.test(k)) {
+  } else if (/^[1-9]$/.test(k)) {
     const d = Number(k);
-    if (waiting && d + 10 <= n) { forget(); put(10 + d); }
-    else if (d === 1 && n > 9 && !e.repeat) {
+    if (e.repeat) return;
+    if (d === 1 && n > 9) {
       flush();
       if (!active() || sel < 0 || game.p.givens[sel]) return;
       waiting = window.setTimeout(flush, 700);
       render();
-    } else if (d) put(d);
+    } else put(d);
   } else if (k === 'backspace' || k === 'delete') { e.preventDefault(); erase(); }
 });
 
