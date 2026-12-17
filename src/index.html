@@ -41,6 +41,10 @@
     <div id="pad" class="pad" role="group" data-label="digits"></div>
     <button type="button" id="overview" data-t="overview" hidden></button>
     <button type="button" id="open" class="go" data-t="newGame"></button>
+    <div class="extras">
+      <button type="button" id="opendaily"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10.500h16M8 3.500V8M16 3.500V8M9 15l2 2 4-3.500"/></svg><span data-t="daily"></span><i id="dailydot"></i></button>
+      <button type="button" id="openshop"><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f6c445"/><circle cx="12" cy="12" r="7.500" fill="none" stroke="#b07a10" stroke-width="1.500"/><path d="M9 9h6v6H9zM12 9v6M9 12h6" fill="none" stroke="#7a5206" stroke-width="1.400"/></svg><span id="balance"></span></button>
+    </div>
   </aside>
 </main>
 <dialog id="newgame" aria-labelledby="newtitle">
@@ -52,6 +56,7 @@
       <output id="size" aria-live="polite"></output>
       <button type="button" id="larger" data-label="larger">+</button>
     </fieldset>
+    <fieldset class="seg" id="shapes"><legend data-t="blocks"></legend></fieldset>
     <fieldset class="seg" id="levels"><legend><span data-t="level"></span> <span id="levelnote"></span></legend></fieldset>
     <p id="replace" data-t="replace"></p>
     <div class="row"><button type="button" data-close data-t="cancel"></button><button type="submit" id="new" class="go" data-t="start"></button></div>
@@ -62,6 +67,7 @@
   <div class="pref"><b id="langlabel">Sprache / Language</b><div class="seg" id="langs" role="radiogroup" aria-labelledby="langlabel"></div></div>
   <fieldset class="swatch"><legend data-t="color"></legend><div id="colors"></div></fieldset>
   <fieldset class="swatch"><legend data-t="pattern"></legend><div id="patterns"></div></fieldset>
+  <button type="button" id="prefsshop"><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f6c445"/><circle cx="12" cy="12" r="7.500" fill="none" stroke="#b07a10" stroke-width="1.500"/><path d="M9 9h6v6H9zM12 9v6M9 12h6" fill="none" stroke="#7a5206" stroke-width="1.400"/></svg><span data-t="toShop"></span></button>
   <section id="hotkeys"><h3 data-t="keysTitle"></h3><p id="keyinfo" role="status"></p><div id="binds"></div></section>
   <label class="pref"><b data-t="guide"></b><input type="checkbox" id="guide"></label>
   <label class="pref"><span><b data-t="showErrors"></b><br><span data-t="showErrorsInfo"></span></span><input type="checkbox" id="showerr"></label>
@@ -69,7 +75,7 @@
 </dialog>
 <dialog id="result" aria-labelledby="resulttitle">
   <div class="scroll">
-    <div class="top"><h2 id="resulttitle" data-t="solved"></h2><p><b id="points"></b> <span data-t="pointsUnit"></span></p></div>
+    <div class="top"><h2 id="resulttitle" data-t="solved"></h2><p><b id="points"></b> <span data-t="pointsUnit"></span></p><p id="coinwon" hidden><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f6c445"/><circle cx="12" cy="12" r="7.500" fill="none" stroke="#b07a10" stroke-width="1.500"/><path d="M9 9h6v6H9zM12 9v6M9 12h6" fill="none" stroke="#7a5206" stroke-width="1.400"/></svg><span></span></p></div>
     <div class="cols">
       <div>
         <h3 data-t="points"></h3><dl id="sumrows"></dl>
@@ -79,6 +85,19 @@
     </div>
   </div>
   <div class="row"><button type="button" data-close data-t="viewGrid"></button><button type="button" id="resultnew" class="go" data-t="newGame"></button></div>
+</dialog>
+<dialog id="daily" aria-labelledby="dailytitle">
+  <h2 id="dailytitle" data-t="daily"></h2>
+  <p data-t="dailyInfo"></p>
+  <div class="today"><b id="dailydate"></b><span id="dailywhat"></span><span id="dailystate"></span></div>
+  <div class="row"><button type="button" id="dailyback" data-t="dailyBack"></button><button type="button" data-close data-t="cancel" id="dailycancel"></button><button type="button" id="dailygo" class="go"></button></div>
+</dialog>
+<dialog id="shop" aria-labelledby="shoptitle">
+  <div class="shophead"><h2 id="shoptitle" data-t="shop"></h2><p><svg class="coin" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f6c445"/><circle cx="12" cy="12" r="7.500" fill="none" stroke="#b07a10" stroke-width="1.500"/><path d="M9 9h6v6H9zM12 9v6M9 12h6" fill="none" stroke="#7a5206" stroke-width="1.400"/></svg><b id="shopbalance" role="status"></b></p></div>
+  <p data-t="shopInfo"></p>
+  <h3 data-t="color"></h3><div class="cards" id="shopcolors"></div>
+  <h3 data-t="pattern"></h3><div class="cards" id="shoppatterns"></div>
+  <div class="row"><button type="button" class="go" data-close data-t="done"></button></div>
 </dialog>
 <dialog id="help" aria-labelledby="helptitle">
   <h2 id="helptitle" data-t="rulesTitle"></h2>

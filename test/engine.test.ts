@@ -60,7 +60,7 @@ const open: Record<string, number> = {};
 const runs = Number(process.argv[2] ?? 3);
 for (const mode of ['classic', 'killer', 'kropki'] as Mode[]) for (let size = 4; size <= 12; size++)
   for (let level = 1; level <= maxLevel(size, mode); level++) for (let k = 0; k < runs; k++) {
-    const p = generate({ size, mode, level: level as Level, seed: 1000 * k + size * 10 + level });
+    const p = generate({ size, mode, level: level as Level, seed: 1000 * k + size * 10 + level, tall: k % 2 === 1 });
     total++;
     if (p.tier !== level) fail(p, 'falsche Stufe ' + p.tier);
     const want = Array.from({ length: size }, (_, i) => i + 1).join();

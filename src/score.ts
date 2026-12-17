@@ -1,7 +1,7 @@
 // Punkte und Auswertung gewonnener Spiele. Alles bleibt auf dem eigenen Gerät.
 import type { Level, Mode } from './types.ts';
 
-export interface Win { t: number; mode: Mode; size: number; level: Level; secs: number; errors: number; hints: number; points: number }
+export interface Win { t: number; mode: Mode; size: number; level: Level; secs: number; errors: number; hints: number; points: number; /** brachte einen Coin */ coin?: boolean }
 
 const LEVEL = { 1: 1, 2: 1.5, 3: 2.2, 4: 3 };
 

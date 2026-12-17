@@ -7,7 +7,7 @@
     "build": "node build.ts",
     "check": "tsc --noEmit",
     "test": "npm run test:quick && node test/engine.test.ts",
-    "test:quick": "node test/score.test.ts && node test/i18n.test.ts",
+    "test:quick": "node test/score.test.ts && node test/i18n.test.ts && node test/daily.test.ts",
     "bench": "node test/bench.ts"
   },
   "devDependencies": {

@@ -1,10 +1,12 @@
 import type { Level, Mode, Puzzle } from './types.ts';
 import { blockShape } from './layout.ts';
-import { nextStep, Topology, type Tech } from './logic.ts';
+import { Topology } from './logic.ts';
 import { generate, maxLevel, type Options } from './generate.ts';
 import { cellAt, draw } from './board.ts';
 import { points, rank, totals, type Win } from './score.ts';
 import { applyPattern, COLORS, PATTERNS, type Color, type Pattern } from './theme.ts';
+import { dailyOptions, dayDate, dayKey } from './daily.ts';
+import { buy, coins, owns, PRICES, reward, type Item, type Wallet } from './shop.ts';
 import { browserLang, TEXTS, type Lang } from './i18n.ts';
 
 declare const WORKER_SRC: string;
@@ -18,21 +20,23 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem('sudoku.' + k, JSON.stringify(v)); } catch { /* ohne Speicher weiterspielen */ } },
 };
 
-interface Game { p: Puzzle; v: number[]; notes: number[]; secs: number; hints: number; errors: number; done: boolean; lost: boolean; /** bezahlter, noch offener Tipp */ tip: { cell: number; kind: 'next' | 'hidden' | 'naked'; via?: Tech } | null; win?: Win }
+interface Game { p: Puzzle; v: number[]; notes: number[]; secs: number; hints: number; errors: number; done: boolean; lost: boolean; /** Felder, für die schon ein Tipp bezahlt ist */ tipped: number[]; /** Tag der Challenge, zum Beispiel 2026-12-17 */ daily?: string; win?: Win }
 type Snap = Pick<Game, 'v' | 'notes'>;
 
-const want = store.get('setup', { mode: 'classic' as Mode, size: 11, level: 2 as Level });
+const want = store.get('setup', { mode: 'classic' as Mode, size: 11, level: 2 as Level, tall: false });
 let game: Game | null = null, topo: Topology | null = null;
 let undo: Snap[] = [], redo: Snap[] = [];
-let sel = -1, noting = false, paused = false, busy = false, hinted = -1;
+let sel = -1, noting = false, paused = false, busy = false;
 
 // ---------- Einstellungen ----------
 const actions = ['notes', 'erase', 'hint', 'undo', 'redo'] as const;
 type Action = (typeof actions)[number];
 const KEYS: Record<Action, string> = { notes: 'n', erase: 'e', hint: 't', undo: 'z', redo: 'y' };
 interface Prefs { lang: Lang; errors: boolean; guide: boolean; keys: Record<Action, string>; color: Color; pattern: Pattern }
+const wallet = loadWallet();
 const prefs = loadPrefs();
 let t = TEXTS[prefs.lang];
+function loadWallet(): Wallet { const w = store.get<Partial<Wallet>>('wallet', {}); return { days: w.days ?? [], owned: w.owned ?? [] }; }
 function loadPrefs(): Prefs {
   const old = store.get<Partial<Prefs> & { noteKey?: string }>('prefs', {}), keys = { ...KEYS };
   if (old.keys) Object.assign(keys, old.keys);
@@ -40,8 +44,8 @@ function loadPrefs(): Prefs {
   return {
     lang: old.lang && old.lang in TEXTS ? old.lang : browserLang(),
     errors: old.errors ?? true, guide: old.guide ?? true, keys,
-    color: old.color && COLORS.includes(old.color) ? old.color : 'indigo',
-    pattern: old.pattern && PATTERNS.includes(old.pattern) ? old.pattern : 'wellen',
+    color: old.color && COLORS.includes(old.color) && owns(wallet, old.color) ? old.color : 'indigo',
+    pattern: old.pattern && PATTERNS.includes(old.pattern) && owns(wallet, old.pattern) ? old.pattern : 'wellen',
   };
 }
 /** Belegt eine Taste; hatte eine andere Funktion sie schon, tauschen beide. */
@@ -72,7 +76,8 @@ let told = () => '';
 const say = (f: (() => string) | '') => { told = f || (() => ''); $('msg').textContent = told(); };
 const openDialog = () => document.querySelector('dialog[open]');
 const keyName = (k: string) => (k === ' ' ? t.space : k.toUpperCase());
-const save = () => store.set('game', game);
+// Die Challenge hat einen eigenen Speicherplatz, damit das normale Spiel erhalten bleibt
+const save = () => { if (game) store.set(game.daily ? 'daily' : 'game', game); };
 
 // ---------- Auswahl ----------
 const live: (() => void)[] = [];
@@ -88,13 +93,21 @@ function seg<T extends string | number>(id: string, name: string, items: readonl
 }
 
 function showSetup() {
-  const top = maxLevel(want.size, want.mode), box = blockShape(want.size);
+  const top = maxLevel(want.size, want.mode), box = blockShape(want.size, want.tall);
   if (want.level > top) want.level = top;
   $<HTMLInputElement>('mode-' + want.mode).checked = true;
   for (const lv of [1, 2, 3, 4]) $<HTMLInputElement>('level-' + lv).disabled = lv > top;
   $<HTMLInputElement>('level-' + want.level).checked = true;
   $('size').textContent = `${want.size} × ${want.size}`;
-  $('shape').textContent = box ? t.blocks(box[0], box[1]) : t.jigsaw;
+  $('shape').textContent = box ? '' : t.jigsaw;
+  $('shapes').hidden = !box || box[0] === box[1];
+  for (const tall of [0, 1]) {
+    const [h, w] = blockShape(want.size, !!tall) ?? [1, 1], i = $<HTMLInputElement>('shape-' + tall), l = i.parentElement!;
+    i.checked = want.tall === !!tall;
+    i.setAttribute('aria-label', t.blockSize(h, w));
+    l.lastChild!.nodeValue = `${h}×${w}`;
+    l.style.setProperty('--ratio', String(w / h));
+  }
   $('levelnote').textContent = top < 4 ? t.moreLevels : '';
   $<HTMLButtonElement>('smaller').disabled = want.size <= MIN;
   $<HTMLButtonElement>('larger').disabled = want.size >= MAX;
@@ -118,31 +131,34 @@ function make(o: Options): Promise<Puzzle> {
   } catch { return direct(); }
 }
 
-async function fresh() {
+async function create(o: Options, daily?: string) {
   if (busy) return;
-  forget();
+  flush();
+  if (game) save();
   busy = true;
   $<HTMLButtonElement>('new').disabled = true;
   const wait = setTimeout(() => showCover(t.making), 200);
-  const p = await make({ ...want });
+  const p = await make(o);
   clearTimeout(wait);
   busy = false;
   $<HTMLButtonElement>('new').disabled = false;
-  begin(p);
-  say(p.tier === p.level ? '' : () => t.offLevel(p.tier < p.level));
+  begin(p, daily);
+  say(daily || p.tier === p.level ? '' : () => t.offLevel(p.tier < p.level));
 }
+const fresh = () => create({ ...want });
 
 /** Startet ein Rätsel von vorn */
-function begin(p: Puzzle) {
-  start({ p, v: p.givens.slice(), notes: new Array(p.size ** 2).fill(0), secs: 0, hints: 0, errors: 0, done: false, lost: false, tip: null });
+function begin(p: Puzzle, daily?: string) {
+  start({ p, v: p.givens.slice(), notes: new Array(p.size ** 2).fill(0), secs: 0, hints: 0, errors: 0, done: false, lost: false, tipped: [], daily });
   say(''); save();
 }
 
 function start(g: Game) {
   forget();
-  g.errors ??= 0; g.lost ??= false; g.tip ??= null; // Spielstände aus älteren Versionen
+  g.errors ??= 0; g.lost ??= false; g.tipped ??= []; // Spielstände aus älteren Versionen
   game = g; topo = new Topology(g.p);
-  undo = []; redo = []; paused = false; hinted = -1;
+  store.set('slot', g.daily ? 'daily' : 'game');
+  undo = []; redo = []; paused = false;
   sel = g.v.indexOf(0);
   cover.hidden = true;
   const n = g.p.size, pad = $('pad');
@@ -171,11 +187,11 @@ function relabel() {
     if (e.classList.contains('round')) e.title = ui[e.dataset.label!];
   }
   for (const f of live) f();
-  showSetup(); showPrefs();
+  showSetup(); showPrefs(); showWallet();
   $('msg').textContent = told();
   if (!game) return;
   const { mode, size, level } = game.p;
-  $('what').textContent = `${t.modes[mode]} ${size} × ${size}, ${t.levels[level]}`;
+  $('what').textContent = (game.daily ? t.challenge + ': ' : '') + `${t.modes[mode]} ${size} × ${size}, ${t.levels[level]}`;
   $('rules').textContent = t.rules(size, !!blockShape(size)) + t.modeRules[mode];
   if (paused) showPaused(); else if (game.lost) showLost();
 }
@@ -233,7 +249,7 @@ function render() {
   const left = tipsLeft();
   $('tipsleft').textContent = String(left);
   $('hint').setAttribute('aria-label', t.hintsLeft(left));
-  if (!left && !openTip()) $<HTMLButtonElement>('hint').disabled = true;
+  if (!left) $<HTMLButtonElement>('hint').disabled = true;
   $('pause').setAttribute('aria-label', paused ? t.resume : t.pause);
   $('pause').querySelector('path')!.setAttribute('d', paused ? 'M8 5l11 7-11 7z' : 'M8 5v14M16 5v14');
   $('time').textContent = clock(game.secs);
@@ -248,7 +264,7 @@ const active = () => !!game && !game.done && !paused && !busy;
 function remember() {
   undo.push({ v: game!.v.slice(), notes: game!.notes.slice() });
   if (undo.length > 500) undo.shift();
-  redo = []; hinted = -1; say('');
+  redo = []; say('');
 }
 
 function write(cell: number, d: number) {
@@ -297,7 +313,7 @@ function step(from: Snap[], to: Snap[]) {
   if (!active() || !from.length) return;
   to.push({ v: game!.v, notes: game!.notes });
   Object.assign(game!, from.pop());
-  hinted = -1; say('');
+  say('');
   after();
 }
 
@@ -313,13 +329,14 @@ function after() {
 
 function win() {
   const g = game!, { mode, size, level } = g.p, key = [mode, size, level].join('-');
-  g.done = true; g.tip = null; sel = -1; say('');
+  g.done = true; sel = -1; say('');
   const run = { mode, size, level, secs: g.secs, errors: g.errors, hints: g.hints };
   g.win = { t: Date.now(), ...run, points: points(run) };
   wins = [...store.get('history', wins), g.win];
   store.set('history', wins);
   const best = store.get<Record<string, number>>('best', {});
   if (!g.hints && (best[key] === undefined || g.secs < best[key])) { best[key] = g.secs; store.set('best', best); }
+  if (g.daily && reward(wallet, g.daily)) { store.set('wallet', wallet); g.win.coin = true; showWallet(); }
   setTimeout(() => { if (game === g && !openDialog()) showResult(); }, 600);
 }
 
@@ -351,6 +368,8 @@ function showResult() {
   // Stand zum Zeitpunkt des Sieges, auch wenn die Seite später neu geladen wird
   const all = store.get('history', wins), sum = totals(all, w.t), r = rank(all, w), best = store.get<Record<string, number>>('best', {})[[w.mode, w.size, w.level].join('-')];
   $('points').textContent = num(w.points);
+  $('coinwon').hidden = !w.coin;
+  $('coinwon').querySelector('span')!.textContent = t.coinWon(coins(wallet));
   rows('sumrows', [[t.today, num(sum.day), '+' + num(w.points)], [t.week, num(sum.week)], [t.month, num(sum.month)], [t.total, num(sum.all)]]);
   $('rankof').textContent = `${t.modes[w.mode]} ${w.size} × ${w.size}, ${t.levels[w.level]}`;
   rows('rankrows', [[t.place, t.of(r.place, r.of), r.place === 1 && r.of > 1 ? t.record : undefined], [t.topScore, num(r.top)]]);
@@ -371,45 +390,25 @@ function lose() {
   showLost(); render(); save();
 }
 function showLost() {
-  showCover(t.lost, [[t.retry, () => begin(game!.p)], [t.ui.newGame, openNew]], 'win lost', t.lostInfo);
+  showCover(t.lost, [[t.retry, () => begin(game!.p, game!.daily)], [t.ui.newGame, openNew]], 'win lost', t.lostInfo);
 }
 
 const tipsLeft = () => Math.max(0, TIPS - (game?.hints ?? 0));
-const openTip = () => (game?.tip && !game.v[game.tip.cell] ? game.tip : null);
 
-/** Ein Tipp zeigt Feld und Begründung und kostet einen von drei. Noch einmal gedrückt trägt er die Zahl ohne weitere Kosten ein. */
+/** Ein Tipp trägt im ausgewählten Feld die richtige Zahl ein und kostet einen von drei. */
 function hint() {
   flush();
   if (!active()) return;
-  const g = game!, none = () => say(() => t.noHints(TIPS));
-  const wrong = g.v.findIndex((d, i) => d && d !== g.p.solution[i]);
-  if (wrong >= 0) {
-    if (!prefs.errors) { // sonst ist der Fehler ohnehin schon rot
-      if (hinted === wrong && sel === wrong) return;
-      if (!tipsLeft()) { none(); return; }
-      g.hints++;
-    }
-    sel = hinted = wrong;
-    say(() => t.hintWrong); render(); save();
-    return;
-  }
-  const open = openTip();
-  if (open && hinted === open.cell && sel === hinted) {
-    remember(); g.tip = null;
-    write(open.cell, g.p.solution[open.cell]);
-    after();
-    return;
-  }
-  if (!open) {
-    if (!tipsLeft()) { none(); return; }
-    const s = nextStep(topo!, g.v);
-    g.hints++;
-    g.tip = { cell: s ? s.cells[0] : g.v.indexOf(0), kind: !s ? 'next' : s.tech === 'hiddenSingle' ? 'hidden' : 'naked', via: s?.via ?? undefined };
-  }
-  const tip = g.tip!;
-  sel = hinted = tip.cell;
-  say(() => (t.hint[tip.kind] ?? t.hint.next) + (tip.via ? t.hintVia(t.tech[tip.via]) : '') + t.hintAgain);
-  render(); save();
+  const g = game!, c = sel, d = g.p.solution[c];
+  if (c < 0 || g.p.givens[c] || (prefs.errors && g.v[c] === d)) { say(() => t.hintPick); return; }
+  const paid = g.tipped.includes(c); // nach Rückgängig nicht noch einmal bezahlen
+  if (!paid && !tipsLeft()) { say(() => t.noHints(TIPS)); return; }
+  if (!paid) { g.hints++; g.tipped.push(c); }
+  if (g.v[c] === d) { say(() => t.hintRight); render(); save(); return; }
+  remember();
+  write(c, d);
+  say(() => t.hintDone(d));
+  after();
 }
 
 function pause(on = !paused) {
@@ -423,12 +422,14 @@ function showPaused() { showCover(t.pause, [[t.resume, () => pause(false)]]); }
 
 // ---------- Ereignisse ----------
 seg('modes', 'mode', ['classic', 'killer', 'kropki'] as const, m => t.modes[m], m => { want.mode = m; showSetup(); });
+seg('shapes', 'shape', [0, 1] as const, () => '', v => { want.tall = !!v; showSetup(); });
 seg('levels', 'level', [1, 2, 3, 4] as const, l => t.levels[l], l => { want.level = l; showSetup(); });
 $('smaller').onclick = () => { if (want.size > MIN) want.size--; showSetup(); };
 $('larger').onclick = () => { if (want.size < MAX) want.size++; showSetup(); };
 function openNew() {
   flush();
-  $('replace').hidden = !game || game.done || !game.v.some((d, i) => d !== game!.p.givens[i]);
+  const g = game?.daily ? store.get<Game | null>('game', null) : game;
+  $('replace').hidden = !g || g.done || !g.v.some((d, i) => d !== g.p.givens[i]);
   showSetup();
   $<HTMLDialogElement>('newgame').showModal();
 }
@@ -452,6 +453,88 @@ $('pause').onclick = () => pause();
 $('showerr').onchange = () => { prefs.errors = $<HTMLInputElement>('showerr').checked; store.set('prefs', prefs); render(); };
 
 $('guide').onchange = () => { prefs.guide = $<HTMLInputElement>('guide').checked; store.set('prefs', prefs); render(); };
+
+// ---------- Tägliche Challenge ----------
+const savedDaily = (key: string) => { const g = game?.daily ? game : store.get<Game | null>('daily', null); return g?.daily === key ? g : null; };
+function openDaily() {
+  flush();
+  const key = dayKey(), o = dailyOptions(key), g = savedDaily(key), here = !!g && g === game;
+  $('dailydate').textContent = dayDate(key).toLocaleDateString(t.locale, { weekday: 'long', day: 'numeric', month: 'long' });
+  $('dailywhat').textContent = `${t.modes[o.mode]} ${o.size} × ${o.size}, ${t.levels[o.level]}`;
+  $('dailystate').textContent = wallet.days.includes(key) ? t.dailyDone : t.dailyOpen;
+  $('dailygo').textContent = !g ? t.dailyStart : g.done && !g.lost ? t.dailyView : t.dailyGoOn;
+  $('dailyback').hidden = !game?.daily; $('dailycancel').hidden = !!game?.daily;
+  $('dailygo').onclick = () => {
+    $<HTMLDialogElement>('daily').close();
+    if (here) return;
+    if (g) resume(g); else create(o, key);
+  };
+  $<HTMLDialogElement>('daily').showModal();
+}
+/** Wechselt zu einem gespeicherten Spiel */
+function resume(g: Game) {
+  if (busy) return;
+  if (game) save();
+  say('');
+  start(g);
+  if (g.done) { sel = -1; render(); }
+}
+$('opendaily').onclick = openDaily;
+$('dailyback').onclick = () => {
+  $<HTMLDialogElement>('daily').close();
+  const g = store.get<Game | null>('game', null);
+  if (g?.p) resume(g); else openNew();
+};
+
+// ---------- Coins und Shop ----------
+/** Kontostand, freigeschaltete Auswahl und Punkt an der offenen Challenge */
+function showWallet() {
+  const n = coins(wallet);
+  $('balance').textContent = String(n);
+  $('openshop').title = `${t.ui.shop}: ${t.coins(n)}`;
+  $('openshop').setAttribute('aria-label', $('openshop').title);
+  $('shopbalance').textContent = t.coins(n);
+  $('dailydot').hidden = wallet.days.includes(dayKey());
+  for (const c of COLORS) $('color-' + c).parentElement!.hidden = !owns(wallet, c);
+  for (const p of PATTERNS) $('pattern-' + p).parentElement!.hidden = !owns(wallet, p);
+  for (const [i, b] of cards) {
+    const price = PRICES[i]!, used = i === prefs.color || i === prefs.pattern;
+    b.disabled = used || (!owns(wallet, i) && n < price);
+    b.textContent = used ? t.inUse : owns(wallet, i) ? t.use : n < price ? t.cost(price) : asking === i ? t.buySure : t.buy(price);
+    b.classList.toggle('go', asking === i);
+  }
+}
+function wear(i: Item) {
+  if (COLORS.includes(i as Color)) prefs.color = i as Color; else prefs.pattern = i as Pattern;
+  $<HTMLInputElement>(`${COLORS.includes(i as Color) ? 'color' : 'pattern'}-${i}`).checked = true;
+  look(); store.set('prefs', prefs); showWallet();
+}
+const cards = new Map<Item, HTMLButtonElement>();
+let asking: Item | null = null;
+for (const i of Object.keys(PRICES) as Item[]) {
+  const isColor = COLORS.includes(i as Color), card = document.createElement('div'), show = document.createElement('div'), b = document.createElement('button'), name = document.createTextNode('');
+  card.className = 'card'; show.className = isColor ? 'sample' : 'sample tex';
+  if (isColor) show.dataset.color = i; else applyPattern(show, i as Pattern);
+  live.push(() => { name.data = isColor ? t.colors[i as Color] : t.patterns[i as Pattern]; });
+  b.type = 'button'; b.id = 'buy-' + i;
+  // Kaufen erst nach dem zweiten Klick, Coins sind selten
+  b.onclick = () => {
+    if (!owns(wallet, i)) {
+      if (asking !== i) { asking = i; showWallet(); return; }
+      asking = null;
+      if (!buy(wallet, i)) { showWallet(); return; }
+      store.set('wallet', wallet);
+    }
+    wear(i);
+  };
+  b.onblur = () => { if (asking === i) { asking = null; showWallet(); } };
+  show.append(name); card.append(show, b);
+  $(isColor ? 'shopcolors' : 'shoppatterns').append(card);
+  cards.set(i, b);
+}
+const openShop = () => { flush(); asking = null; showWallet(); $<HTMLDialogElement>('shop').showModal(); };
+$('openshop').onclick = openShop;
+$('prefsshop').onclick = () => { $<HTMLDialogElement>('prefs').close(); openShop(); };
 
 // Sprache
 seg('langs', 'lang', Object.keys(TEXTS) as Lang[], l => ({ de: 'Deutsch', en: 'English' })[l], l => { prefs.lang = l; t = TEXTS[l]; store.set('prefs', prefs); relabel(); render(); });
@@ -536,7 +619,7 @@ setInterval(() => {
   $('time').textContent = clock(game!.secs);
   if (game!.secs % 5 === 0) save();
 }, 1000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); save(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); save(); } else showWallet(); });
 
 // ---------- Als App installieren ----------
 let nameInstall = () => t.install;
@@ -578,7 +661,7 @@ window.claude?.use?.('desktop').then(async d => {
 
 function boot(data: { game?: Game | null } | null | undefined) {
   relabel();
-  const saved = data?.game ?? store.get<Game | null>('game', null);
+  const saved = data?.game ?? store.get<Game | null>(store.get<string>('slot', 'game') === 'daily' ? 'daily' : 'game', null);
   if (saved?.p && saved.p.solution?.length === saved.v?.length) {
     start(saved);
     if (saved.done) { sel = -1; render(); if (saved.lost) showLost(); }

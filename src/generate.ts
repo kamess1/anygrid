@@ -37,9 +37,9 @@ function fill(t: Topology, r: Rng, budget: number): number[] | null {
   return s ? Array.from(s.val) : null;
 }
 
-export function makeGrid(n: number, r: Rng): { regions: number[]; solution: number[] } {
+export function makeGrid(n: number, r: Rng, tall = false): { regions: number[]; solution: number[] } {
   for (;;) {
-    const regions = blockShape(n) ? boxRegions(n) : jigsawRegions(n, r);
+    const regions = blockShape(n) ? boxRegions(n, tall) : jigsawRegions(n, r);
     const t = new Topology({ size: n, regions, cages: [], dots: null });
     for (let k = 0; k < 4; k++) {
       const solution = fill(t, r, n * 12);
@@ -97,8 +97,8 @@ const TARGET: Record<Mode, [number, number, number, number]> = {
   kropki: [0.25, 0.1, 0, 0],
 };
 
-function attempt(n: number, mode: Mode, level: Level, r: Rng, deadline: number): Puzzle {
-  const { regions, solution } = makeGrid(n, r);
+function attempt(n: number, mode: Mode, level: Level, r: Rng, deadline: number, tall?: boolean): Puzzle {
+  const { regions, solution } = makeGrid(n, r, tall);
   const layout: Layout = {
     size: n, regions,
     cages: mode === 'killer' ? makeCages(n, solution, r, level) : [],
@@ -150,17 +150,17 @@ function attempt(n: number, mode: Mode, level: Level, r: Rng, deadline: number):
   return { ...layout, mode, level, tier: res.solved ? res.tier : 4, givens, solution };
 }
 
-export interface Options { size: number; mode: Mode; level: Level; seed?: number; timeLimit?: number }
+export interface Options { size: number; mode: Mode; level: Level; /** Blöcke hochkant */ tall?: boolean; seed?: number; timeLimit?: number; /** feste Zahl von Versuchen statt Zeitgrenze, damit derselbe seed immer dasselbe Rätsel ergibt */ tries?: number }
 
 /** Erzeugt ein Rätsel; liefert bei Zeitablauf das der gewünschten Stufe nächste. */
-export function generate({ size, mode, level, seed, timeLimit = 6000 }: Options): Puzzle {
+export function generate({ size, mode, level, tall, seed, timeLimit = 6000, tries }: Options): Puzzle {
   const r = rng(seed ?? Math.floor(Math.random() * 2 ** 32)), start = Date.now();
   let best: Puzzle | null = null;
-  for (;;) {
-    const p = attempt(size, mode, level, r, best ? start + timeLimit : start + timeLimit * 1.5);
+  for (let k = 1; ; k++) {
+    const p = attempt(size, mode, level, r, tries ? Infinity : best ? start + timeLimit : start + timeLimit * 1.5, tall);
     if (p.tier === level) return p;
     if (!best || Math.abs(p.tier - level) < Math.abs(best.tier - level)) best = p;
-    if (Date.now() - start > timeLimit) return best!;
+    if (tries ? k >= tries : Date.now() - start > timeLimit) return best!;
   }
 }
 
