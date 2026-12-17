@@ -1,8 +1,8 @@
 // Hintergründe: Farben stehen in style.css unter [data-color], Muster entstehen hier als SVG-Kacheln.
-export const COLORS = { indigo: 'Indigo', petrol: 'Petrol', wald: 'Wald', pflaume: 'Pflaume', schiefer: 'Schiefer', papier: 'Papier', weiss: 'Weiß', schwarz: 'Schwarz' };
-export const PATTERNS = { wellen: 'Wellen', sterne: 'Sterne', ringe: 'Ringe', waben: 'Waben', karo: 'Karo', punkte: 'Punkte', zacken: 'Zacken', ohne: 'Ohne' };
-export type Color = keyof typeof COLORS;
-export type Pattern = keyof typeof PATTERNS;
+export const COLORS = ['indigo', 'petrol', 'wald', 'pflaume', 'schiefer', 'papier', 'weiss', 'schwarz'] as const;
+export const PATTERNS = ['wellen', 'sterne', 'ringe', 'waben', 'karo', 'punkte', 'zacken', 'ohne'] as const;
+export type Color = (typeof COLORS)[number];
+export type Pattern = (typeof PATTERNS)[number];
 
 /** Asanoha: gleichseitige Dreiecke, deren Ecken mit dem Schwerpunkt verbunden sind */
 function stars(): string {

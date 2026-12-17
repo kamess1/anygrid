@@ -27,7 +27,7 @@ const single = page('');
 writeFileSync('dist/index.html', single);
 
 mkdirSync('website', { recursive: true });
-const site = page(`<meta name="description" content="Sudoku, Killer und Kropki auf Rastern von 4×4 bis 12×12, in vier Schwierigkeitsstufen.">
+const site = page(`<meta name="description" content="Play classic Sudoku, Killer and Kropki on any grid from 4×4 to 12×12, free in your browser. In English and German.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -37,7 +37,7 @@ const site = page(`<meta name="description" content="Sudoku, Killer und Kropki a
 writeFileSync('website/index.html', site);
 writeFileSync('website/sw.js', readFileSync('src/sw.js', 'utf8').replace('VERSION', createHash('sha256').update(site).digest('hex').slice(0, 10)));
 writeFileSync('website/manifest.webmanifest', JSON.stringify({
-  name: 'AnyGrid – Sudoku in any size', short_name: 'AnyGrid', lang: 'de', id: './', start_url: './', scope: './', display: 'standalone',
+  name: 'AnyGrid – Sudoku in any size', short_name: 'AnyGrid', lang: 'en', id: './', start_url: './', scope: './', display: 'standalone',
   background_color: '#2b3f9e', theme_color: '#2b3f9e', categories: ['games'],
   icons: [192, 512].flatMap(s => ['any', 'maskable'].map(purpose => ({ src: `icon-${s}.png`, sizes: `${s}x${s}`, type: 'image/png', purpose }))),
 }, null, 2));

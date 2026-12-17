@@ -5,22 +5,12 @@ import { generate, maxLevel, type Options } from './generate.ts';
 import { cellAt, draw } from './board.ts';
 import { points, rank, totals, type Win } from './score.ts';
 import { applyPattern, COLORS, PATTERNS, type Color, type Pattern } from './theme.ts';
+import { browserLang, TEXTS, type Lang } from './i18n.ts';
 
 declare const WORKER_SRC: string;
 declare global { interface Window { claude?: { use?: (name: string) => Promise<any>; hot?: { data?: any; ready?: (f: (d: any) => void) => void; snapshot?: (f: () => unknown) => void } } } }
 
-const MODES: Record<Mode, string> = { classic: 'Klassisch', killer: 'Killer', kropki: 'Kropki' };
-const LEVELS: Record<Level, string> = { 1: 'Einfach', 2: 'Mittel', 3: 'Schwer', 4: 'Experte' };
 const MIN = 4, MAX = 12, LIVES = 3, TIPS = 3;
-const TECH: Record<Tech, string> = {
-  nakedSingle: '', hiddenSingle: '',
-  cageSmall: 'die Summe eines fast vollen Käfigs', dotDirect: 'ein Punkt neben einer bekannten Zahl',
-  locked: 'eine Zahl, die in einem Gebiet nur in einer Zeile oder Spalte möglich ist (oder umgekehrt)',
-  cageCombo: 'die möglichen Summenkombinationen eines Käfigs', dotPair: 'ein Punkt (oder fehlender Punkt) zwischen zwei offenen Feldern',
-  subset: 'ein Paar oder Drilling', cageMust: 'eine Zahl, die in einem Käfig sicher vorkommt',
-  sumRule: 'die feste Summe einer Zeile, Spalte oder eines Gebiets', sumRuleBig: 'die feste Summe mehrerer Zeilen, Spalten oder Gebiete',
-  dotChain: 'drei Felder in einer Reihe und ihre Punkte', fish: 'ein X-Wing oder Swordfish', xyWing: 'ein XY-Wing',
-};
 
 const $ = <T extends Element = HTMLElement>(id: string) => document.getElementById(id) as unknown as T;
 const store = {
@@ -28,7 +18,7 @@ const store = {
   set(k: string, v: unknown) { try { localStorage.setItem('sudoku.' + k, JSON.stringify(v)); } catch { /* ohne Speicher weiterspielen */ } },
 };
 
-interface Game { p: Puzzle; v: number[]; notes: number[]; secs: number; hints: number; errors: number; done: boolean; lost: boolean; /** bezahlter, noch offener Tipp */ tip: { cell: number; why: string } | null; win?: Win }
+interface Game { p: Puzzle; v: number[]; notes: number[]; secs: number; hints: number; errors: number; done: boolean; lost: boolean; /** bezahlter, noch offener Tipp */ tip: { cell: number; kind: 'next' | 'hidden' | 'naked'; via?: Tech } | null; win?: Win }
 type Snap = Pick<Game, 'v' | 'notes'>;
 
 const want = store.get('setup', { mode: 'classic' as Mode, size: 11, level: 2 as Level });
@@ -37,20 +27,21 @@ let undo: Snap[] = [], redo: Snap[] = [];
 let sel = -1, noting = false, paused = false, busy = false, hinted = -1;
 
 // ---------- Einstellungen ----------
-const ACTIONS = { notes: 'Notizen', erase: 'Radiergummi', hint: 'Tipp', undo: 'Rückgängig', redo: 'Wiederholen' };
-type Action = keyof typeof ACTIONS;
-const actions = Object.keys(ACTIONS) as Action[];
+const actions = ['notes', 'erase', 'hint', 'undo', 'redo'] as const;
+type Action = (typeof actions)[number];
 const KEYS: Record<Action, string> = { notes: 'n', erase: 'e', hint: 't', undo: 'z', redo: 'y' };
-interface Prefs { errors: boolean; guide: boolean; keys: Record<Action, string>; color: Color; pattern: Pattern }
+interface Prefs { lang: Lang; errors: boolean; guide: boolean; keys: Record<Action, string>; color: Color; pattern: Pattern }
 const prefs = loadPrefs();
+let t = TEXTS[prefs.lang];
 function loadPrefs(): Prefs {
   const old = store.get<Partial<Prefs> & { noteKey?: string }>('prefs', {}), keys = { ...KEYS };
   if (old.keys) Object.assign(keys, old.keys);
   else if (old.noteKey) bind(keys, 'notes', old.noteKey); // Einstellung aus der Vorversion
   return {
+    lang: old.lang && old.lang in TEXTS ? old.lang : browserLang(),
     errors: old.errors ?? true, guide: old.guide ?? true, keys,
-    color: old.color && old.color in COLORS ? old.color : 'indigo',
-    pattern: old.pattern && old.pattern in PATTERNS ? old.pattern : 'wellen',
+    color: old.color && COLORS.includes(old.color) ? old.color : 'indigo',
+    pattern: old.pattern && PATTERNS.includes(old.pattern) ? old.pattern : 'wellen',
   };
 }
 /** Belegt eine Taste; hatte eine andere Funktion sie schon, tauschen beide. */
@@ -76,18 +67,22 @@ let waiting = 0;
 
 const svg = $<SVGSVGElement>('board'), cover = $('cover');
 const clock = (s: number) => (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
-const say = (t: string) => { $('msg').textContent = t; };
+// Meldungen als Funktion, damit sie beim Umschalten der Sprache neu erscheinen
+let told = () => '';
+const say = (f: (() => string) | '') => { told = f || (() => ''); $('msg').textContent = told(); };
 const openDialog = () => document.querySelector('dialog[open]');
-const keyName = (k: string) => (k === ' ' ? 'Leertaste' : k.toUpperCase());
+const keyName = (k: string) => (k === ' ' ? t.space : k.toUpperCase());
 const save = () => store.set('game', game);
 
 // ---------- Auswahl ----------
-function seg<T extends string | number>(id: string, name: string, items: [T, string][], pick: (v: T) => void) {
-  for (const [value, label] of items) {
-    const l = document.createElement('label'), i = document.createElement('input');
+const live: (() => void)[] = [];
+function seg<T extends string | number>(id: string, name: string, items: readonly T[], label: (v: T) => string, pick: (v: T) => void) {
+  for (const value of items) {
+    const l = document.createElement('label'), i = document.createElement('input'), text = document.createTextNode('');
     i.type = 'radio'; i.name = name; i.value = String(value); i.id = `${name}-${value}`;
     i.onchange = () => pick(value);
-    l.append(i, label);
+    live.push(() => { text.data = label(value); });
+    l.append(i, text);
     $(id).append(l);
   }
 }
@@ -99,8 +94,8 @@ function showSetup() {
   for (const lv of [1, 2, 3, 4]) $<HTMLInputElement>('level-' + lv).disabled = lv > top;
   $<HTMLInputElement>('level-' + want.level).checked = true;
   $('size').textContent = `${want.size} × ${want.size}`;
-  $('shape').textContent = box ? `(Blöcke ${box[0]}×${box[1]})` : '(freie Gebiete)';
-  $('levelnote').textContent = top < 4 ? '(mehr ab 6 × 6)' : '';
+  $('shape').textContent = box ? t.blocks(box[0], box[1]) : t.jigsaw;
+  $('levelnote').textContent = top < 4 ? t.moreLevels : '';
   $<HTMLButtonElement>('smaller').disabled = want.size <= MIN;
   $<HTMLButtonElement>('larger').disabled = want.size >= MAX;
   store.set('setup', want);
@@ -128,13 +123,13 @@ async function fresh() {
   forget();
   busy = true;
   $<HTMLButtonElement>('new').disabled = true;
-  const wait = setTimeout(() => showCover('Rätsel wird erzeugt …'), 200);
+  const wait = setTimeout(() => showCover(t.making), 200);
   const p = await make({ ...want });
   clearTimeout(wait);
   busy = false;
   $<HTMLButtonElement>('new').disabled = false;
   begin(p);
-  say(p.tier === p.level ? '' : `Dieses Rätsel ist etwas ${p.tier < p.level ? 'leichter' : 'schwerer'} als gewünscht.`);
+  say(p.tier === p.level ? '' : () => t.offLevel(p.tier < p.level));
 }
 
 /** Startet ein Rätsel von vorn */
@@ -161,15 +156,28 @@ function start(g: Game) {
     b.onclick = () => put(i + 1);
     return b;
   }));
-  const box = blockShape(n) ? 'Block' : 'Gebiet';
-  $('what').textContent = `${MODES[g.p.mode]} ${n} × ${n}, ${LEVELS[g.p.level]}`;
-  $('rules').textContent = `Jede Zahl von 1 bis ${n} steht in jeder Zeile, jeder Spalte und jedem ${box} genau einmal.` + ({
-    classic: '',
-    killer: ' Die Zahlen in einem gestrichelten Käfig ergeben die kleine Summe, ohne Wiederholung im Käfig.',
-    kropki: ' Weißer Punkt: Die Nachbarn unterscheiden sich um 1. Schwarzer Punkt: Einer ist das Doppelte des anderen. Kein Punkt: keins von beidem. Zwischen 1 und 2 kann jede Farbe stehen.',
-  })[g.p.mode];
-  showPrefs();
+  relabel();
   render();
+}
+
+// ---------- Sprache ----------
+/** Setzt alle Beschriftungen in der gewählten Sprache */
+function relabel() {
+  document.documentElement.lang = prefs.lang;
+  const ui = t.ui as Record<string, string>;
+  for (const e of document.querySelectorAll<HTMLElement>('[data-t]')) e.textContent = ui[e.dataset.t!];
+  for (const e of document.querySelectorAll<HTMLElement>('[data-label]')) {
+    e.setAttribute('aria-label', ui[e.dataset.label!]);
+    if (e.classList.contains('round')) e.title = ui[e.dataset.label!];
+  }
+  for (const f of live) f();
+  showSetup(); showPrefs();
+  $('msg').textContent = told();
+  if (!game) return;
+  const { mode, size, level } = game.p;
+  $('what').textContent = `${t.modes[mode]} ${size} × ${size}, ${t.levels[level]}`;
+  $('rules').textContent = t.rules(size, !!blockShape(size)) + t.modeRules[mode];
+  if (paused) showPaused(); else if (game.lost) showLost();
 }
 
 // ---------- Anzeige ----------
@@ -184,19 +192,20 @@ function showCover(text: string, buttons: [string, () => void][] = [], kind = ''
   cover.hidden = false;
 }
 
-function showPrefs(info = 'Anklicken, dann die neue Taste drücken.') {
+function showPrefs(info = t.keyInfo) {
   const k = Object.fromEntries(actions.map(a => [a, keyName(prefs.keys[a])])) as Record<Action, string>;
   for (const a of actions) {
     const b = $('bind-' + a);
     b.textContent = catching === a ? '…' : k[a];
     b.classList.toggle('catching', catching === a);
-    b.setAttribute('aria-label', `${ACTIONS[a]}: ${catching === a ? 'neue Taste drücken' : k[a]}`);
-    $(a).title = `${ACTIONS[a]} (${k[a]})`;
+    b.setAttribute('aria-label', `${t.actions[a]}: ${catching === a ? t.keyWaiting : k[a]}`);
+    $(a).title = `${t.actions[a]} (${k[a]})`;
+    $(a).setAttribute('aria-label', t.actions[a]);
   }
   $('keyinfo').textContent = info;
   $<HTMLInputElement>('showerr').checked = prefs.errors;
   $<HTMLInputElement>('guide').checked = prefs.guide;
-  $('keys').textContent = `Tastatur: Pfeile bewegen, ${actions.map(a => `${k[a]} = ${ACTIONS[a]}`).join(', ')}. Entf löscht ebenfalls.${(game?.p.size ?? 9) > 9 ? ' Für 10 und mehr beide Ziffern zügig tippen.' : ''}`;
+  $('keys').textContent = t.keys(actions.map(a => `${k[a]} = ${t.actions[a]}`).join(', '), (game?.p.size ?? 9) > 9);
 }
 
 function render() {
@@ -213,19 +222,19 @@ function render() {
     const left = n - v.filter(x => x === d).length, b = $<HTMLButtonElement>('key' + d);
     b.disabled = done || paused;
     b.classList.toggle('full', left <= 0);
-    b.setAttribute('aria-label', left > 0 ? String(d) : `${d}, vollständig`);
+    b.setAttribute('aria-label', left > 0 ? String(d) : t.digitFull(d));
   }
   $('pad').classList.toggle('noting', noting);
   $('notes').setAttribute('aria-pressed', String(noting));
-  $('notestate').textContent = noting ? 'AN' : 'AUS';
+  $('notestate').textContent = noting ? t.on : t.off;
   $<HTMLButtonElement>('undo').disabled = !undo.length || done || paused;
   $<HTMLButtonElement>('redo').disabled = !redo.length || done || paused;
   for (const id of ['notes', 'erase', 'hint', 'pause']) $<HTMLButtonElement>(id).disabled = done || (paused && id !== 'pause');
   const left = tipsLeft();
   $('tipsleft').textContent = String(left);
-  $('hint').setAttribute('aria-label', `Tipp, noch ${left}`);
+  $('hint').setAttribute('aria-label', t.hintsLeft(left));
   if (!left && !openTip()) $<HTMLButtonElement>('hint').disabled = true;
-  $('pause').setAttribute('aria-label', paused ? 'Weiterspielen' : 'Pause');
+  $('pause').setAttribute('aria-label', paused ? t.resume : t.pause);
   $('pause').querySelector('path')!.setAttribute('d', paused ? 'M8 5l11 7-11 7z' : 'M8 5v14M16 5v14');
   $('time').textContent = clock(game.secs);
   $('overview').hidden = !game.win;
@@ -296,7 +305,7 @@ function after() {
   const g = game!;
   if (!g.v.includes(0)) {
     const wrong = g.v.filter((d, i) => d !== g.p.solution[i]).length;
-    if (wrong) say(wrong === 1 ? 'Ein Feld stimmt noch nicht.' : `${wrong} Felder stimmen noch nicht.`);
+    if (wrong) say(() => t.wrongCells(wrong));
     else win();
   }
   render(); save();
@@ -315,7 +324,7 @@ function win() {
 }
 
 // ---------- Übersicht nach dem Sieg ----------
-const num = (x: number) => x.toLocaleString('de-DE');
+const num = (x: number) => x.toLocaleString(t.locale);
 const ICONS = {
   bars: 'M5 20v-5M12 20V10M19 20V4', grid: 'M4 4h16v16H4zM4 9.300h16M4 14.700h16M9.300 4v16M14.700 4v16',
   time: 'M12 6a7.500 7.500 0 100 15 7.500 7.500 0 000-15zM12 13.500V10M10 2.500h4', cup: 'M8 4h8v6a4 4 0 01-8 0zM8 6H4.500c0 3 1.500 5 4 5M16 6h3.500c0 3-1.500 5-4 5M12 14v4M8.500 20.500h7',
@@ -342,16 +351,16 @@ function showResult() {
   // Stand zum Zeitpunkt des Sieges, auch wenn die Seite später neu geladen wird
   const all = store.get('history', wins), sum = totals(all, w.t), r = rank(all, w), best = store.get<Record<string, number>>('best', {})[[w.mode, w.size, w.level].join('-')];
   $('points').textContent = num(w.points);
-  rows('sumrows', [['Heute', num(sum.day), '+' + num(w.points)], ['Diese Woche', num(sum.week)], ['Dieser Monat', num(sum.month)], ['Gesamt', num(sum.all)]]);
-  $('rankof').textContent = `${MODES[w.mode]} ${w.size} × ${w.size}, ${LEVELS[w.level]}`;
-  rows('rankrows', [['Platzierung', `${r.place} von ${r.of}`, r.place === 1 && r.of > 1 ? 'Rekord' : undefined], ['Beste Punktzahl', num(r.top)]]);
+  rows('sumrows', [[t.today, num(sum.day), '+' + num(w.points)], [t.week, num(sum.week)], [t.month, num(sum.month)], [t.total, num(sum.all)]]);
+  $('rankof').textContent = `${t.modes[w.mode]} ${w.size} × ${w.size}, ${t.levels[w.level]}`;
+  rows('rankrows', [[t.place, t.of(r.place, r.of), r.place === 1 && r.of > 1 ? t.record : undefined], [t.topScore, num(r.top)]]);
   rows('statrows', [
-    ['Schwierigkeit', LEVELS[w.level], undefined, ICONS.bars],
-    ['Raster', `${MODES[w.mode]} ${w.size} × ${w.size}`, undefined, ICONS.grid],
-    ['Zeit', clock(w.secs), undefined, ICONS.time],
-    ['Bestzeit ohne Tipps', best === undefined ? '–' : clock(best), !w.hints && best === w.secs ? 'Neu' : undefined, ICONS.cup],
-    ['Fehler', prefs.errors || w.errors ? String(w.errors) : 'nicht gezählt', undefined, ICONS.cross],
-    ['Tipps', `${w.hints} von ${TIPS}`, undefined, ICONS.bulb],
+    [t.ui.level, t.levels[w.level], undefined, ICONS.bars],
+    [t.ui.grid, `${t.modes[w.mode]} ${w.size} × ${w.size}`, undefined, ICONS.grid],
+    [t.ui.time, clock(w.secs), undefined, ICONS.time],
+    [t.bestTime, best === undefined ? '–' : clock(best), !w.hints && best === w.secs ? t.isNew : undefined, ICONS.cup],
+    [t.ui.mistakes, prefs.errors || w.errors ? String(w.errors) : t.notCounted, undefined, ICONS.cross],
+    [t.hints, t.of(w.hints, TIPS), undefined, ICONS.bulb],
   ]);
   $<HTMLDialogElement>('result').showModal();
 }
@@ -362,7 +371,7 @@ function lose() {
   showLost(); render(); save();
 }
 function showLost() {
-  showCover('Verloren', [['Nochmal versuchen', () => begin(game!.p)], ['Neues Spiel', openNew]], 'win lost', 'Das war der dritte Fehler.');
+  showCover(t.lost, [[t.retry, () => begin(game!.p)], [t.ui.newGame, openNew]], 'win lost', t.lostInfo);
 }
 
 const tipsLeft = () => Math.max(0, TIPS - (game?.hints ?? 0));
@@ -372,7 +381,7 @@ const openTip = () => (game?.tip && !game.v[game.tip.cell] ? game.tip : null);
 function hint() {
   flush();
   if (!active()) return;
-  const g = game!, none = () => say(`Alle ${TIPS} Tipps sind verbraucht.`);
+  const g = game!, none = () => say(() => t.noHints(TIPS));
   const wrong = g.v.findIndex((d, i) => d && d !== g.p.solution[i]);
   if (wrong >= 0) {
     if (!prefs.errors) { // sonst ist der Fehler ohnehin schon rot
@@ -381,7 +390,7 @@ function hint() {
       g.hints++;
     }
     sel = hinted = wrong;
-    say('Die Zahl im markierten Feld stimmt nicht.'); render(); save();
+    say(() => t.hintWrong); render(); save();
     return;
   }
   const open = openTip();
@@ -394,14 +403,12 @@ function hint() {
   if (!open) {
     if (!tipsLeft()) { none(); return; }
     const s = nextStep(topo!, g.v);
-    const why = !s ? 'Dieses Feld lässt sich als Nächstes lösen.' : s.tech === 'hiddenSingle'
-      ? 'Eine Zahl kann in ihrer Zeile, Spalte oder ihrem Gebiet nur noch hier stehen.'
-      : 'In dieses Feld passt nur noch eine Zahl.';
     g.hints++;
-    g.tip = { cell: s ? s.cells[0] : g.v.indexOf(0), why: `${why}${s?.via ? ` Dabei hilft: ${TECH[s.via]}.` : ''} Noch einmal „Tipp“ trägt sie ein.` };
+    g.tip = { cell: s ? s.cells[0] : g.v.indexOf(0), kind: !s ? 'next' : s.tech === 'hiddenSingle' ? 'hidden' : 'naked', via: s?.via ?? undefined };
   }
-  sel = hinted = g.tip!.cell;
-  say(g.tip!.why);
+  const tip = g.tip!;
+  sel = hinted = tip.cell;
+  say(() => (t.hint[tip.kind] ?? t.hint.next) + (tip.via ? t.hintVia(t.tech[tip.via]) : '') + t.hintAgain);
   render(); save();
 }
 
@@ -409,13 +416,14 @@ function pause(on = !paused) {
   flush();
   if (!game || game.done || busy || on === paused) return;
   paused = on;
-  if (on) showCover('Pause', [['Weiterspielen', () => pause(false)]]); else cover.hidden = true;
+  if (on) showPaused(); else cover.hidden = true;
   render(); save();
 }
+function showPaused() { showCover(t.pause, [[t.resume, () => pause(false)]]); }
 
 // ---------- Ereignisse ----------
-seg('modes', 'mode', Object.entries(MODES) as [Mode, string][], m => { want.mode = m; showSetup(); });
-seg('levels', 'level', ([1, 2, 3, 4] as Level[]).map(l => [l, LEVELS[l]] as [Level, string]), l => { want.level = l; showSetup(); });
+seg('modes', 'mode', ['classic', 'killer', 'kropki'] as const, m => t.modes[m], m => { want.mode = m; showSetup(); });
+seg('levels', 'level', [1, 2, 3, 4] as const, l => t.levels[l], l => { want.level = l; showSetup(); });
 $('smaller').onclick = () => { if (want.size > MIN) want.size--; showSetup(); };
 $('larger').onclick = () => { if (want.size < MAX) want.size++; showSetup(); };
 function openNew() {
@@ -445,11 +453,15 @@ $('showerr').onchange = () => { prefs.errors = $<HTMLInputElement>('showerr').ch
 
 $('guide').onchange = () => { prefs.guide = $<HTMLInputElement>('guide').checked; store.set('prefs', prefs); render(); };
 
+// Sprache
+seg('langs', 'lang', Object.keys(TEXTS) as Lang[], l => ({ de: 'Deutsch', en: 'English' })[l], l => { prefs.lang = l; t = TEXTS[l]; store.set('prefs', prefs); relabel(); render(); });
+$<HTMLInputElement>('lang-' + prefs.lang).checked = true;
+
 // Hintergrund
-seg('colors', 'color', Object.entries(COLORS) as [Color, string][], c => { prefs.color = c; look(); store.set('prefs', prefs); });
-seg('patterns', 'pattern', Object.entries(PATTERNS) as [Pattern, string][], p => { prefs.pattern = p; look(); store.set('prefs', prefs); });
-for (const c of Object.keys(COLORS)) $('color-' + c).parentElement!.dataset.color = c;
-for (const p of Object.keys(PATTERNS) as Pattern[]) applyPattern($('pattern-' + p).parentElement!, p);
+seg('colors', 'color', COLORS, c => t.colors[c], c => { prefs.color = c; look(); store.set('prefs', prefs); });
+seg('patterns', 'pattern', PATTERNS, p => t.patterns[p], p => { prefs.pattern = p; look(); store.set('prefs', prefs); });
+for (const c of COLORS) $('color-' + c).parentElement!.dataset.color = c;
+for (const p of PATTERNS) applyPattern($('pattern-' + p).parentElement!, p);
 $<HTMLInputElement>('color-' + prefs.color).checked = true;
 $<HTMLInputElement>('pattern-' + prefs.pattern).checked = true;
 
@@ -457,11 +469,13 @@ $<HTMLInputElement>('pattern-' + prefs.pattern).checked = true;
 for (const a of actions) {
   const row = document.createElement('div'), b = document.createElement('button');
   b.type = 'button'; b.id = 'bind-' + a; b.className = 'bind';
-  b.onclick = () => { b.focus(); catching = catching === a ? null : a; showPrefs(catching ? `Neue Taste für „${ACTIONS[a]}“ drücken (Esc bricht ab).` : undefined); };
+  b.onclick = () => { b.focus(); catching = catching === a ? null : a; showPrefs(catching ? t.keyCatch(t.actions[a]) : undefined); };
   b.onblur = () => { if (catching === a) { catching = null; showPrefs(); } };
   // die Leertaste löst beim Loslassen sonst gleich wieder einen Klick aus
   b.onkeyup = e => { if (e.key === ' ') e.preventDefault(); };
-  row.append(ACTIONS[a], b);
+  const name = document.createTextNode('');
+  live.push(() => { name.data = t.actions[a]; });
+  row.append(name, b);
   $('binds').append(row);
 }
 $('prefs').addEventListener('keydown', e => {
@@ -471,12 +485,12 @@ $('prefs').addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   if (['shift', 'control', 'alt', 'meta', 'capslock'].includes(k)) return;
   if (k.length !== 1 || /[0-9]/.test(k) || e.metaKey || e.ctrlKey) {
-    showPrefs(/^[0-9]$/.test(k) ? 'Ziffern sind für die Eingabe reserviert. Bitte eine andere Taste.' : 'Das geht nicht. Bitte einen Buchstaben, ein Zeichen oder die Leertaste drücken.');
+    showPrefs(/^[0-9]$/.test(k) ? t.keyDigit : t.keyBad);
     return;
   }
   const a = catching, other = bind(prefs.keys, a, k);
   catching = null; store.set('prefs', prefs);
-  showPrefs(other ? `Getauscht: „${ACTIONS[other]}“ liegt jetzt auf ${keyName(prefs.keys[other])}.` : 'Gespeichert.');
+  showPrefs(other ? t.keySwapped(t.actions[other], keyName(prefs.keys[other])) : t.saved);
 });
 
 document.addEventListener('keydown', e => {
@@ -525,12 +539,14 @@ setInterval(() => {
 document.addEventListener('visibilitychange', () => { if (document.hidden) { flush(); save(); } });
 
 // ---------- Als App installieren ----------
+let nameInstall = () => t.install;
+live.push(() => { $('install').title = nameInstall(); $('install').setAttribute('aria-label', nameInstall()); });
 // Eigene Website: Chrome, Edge und Android melden, wenn die Seite installierbar ist
 window.addEventListener('beforeinstallprompt', e => {
   e.preventDefault();
   const b = $<HTMLButtonElement>('install'), ask = e as Event & { prompt(): Promise<unknown> };
-  b.title = 'Als App installieren';
-  b.setAttribute('aria-label', b.title);
+  nameInstall = () => t.install;
+  relabel();
   b.hidden = false;
   b.onclick = () => { b.hidden = true; void ask.prompt(); };
 });
@@ -554,14 +570,14 @@ window.claude?.use?.('desktop').then(async d => {
   const open = state === 'installed' && !d.app && d.install.open;
   if (!open && state !== 'available') return;
   const b = $<HTMLButtonElement>('install');
-  b.title = open ? 'App öffnen' : 'Als App installieren';
-  b.setAttribute('aria-label', b.title);
+  nameInstall = () => (open ? t.openApp : t.install);
+  relabel();
   b.hidden = false;
   b.onclick = () => d.install[open ? 'open' : 'request']().then((r: string) => { if (r === 'installed') b.hidden = true; }, () => {});
 }).catch(() => {});
 
 function boot(data: { game?: Game | null } | null | undefined) {
-  showSetup();
+  relabel();
   const saved = data?.game ?? store.get<Game | null>('game', null);
   if (saved?.p && saved.p.solution?.length === saved.v?.length) {
     start(saved);

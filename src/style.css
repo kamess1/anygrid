@@ -118,6 +118,7 @@ p{margin:0}
 .pref{display:flex;align-items:center;justify-content:space-between;gap:20px;font-size:15px;line-height:1.4}
 .pref b{font-size:17px}
 label.pref{cursor:pointer}
+#langs{flex:none}#langs label{padding:0 14px}#langs input{width:100%;height:100%}
 .pref input{width:26px;height:26px;flex:none;accent-color:var(--go);margin:0}
 .bind{min-width:52px;padding-inline:12px;background:var(--act);color:var(--actink);box-shadow:0 4px 0 var(--key)}
 .bind.catching{background:var(--go);color:#fff;box-shadow:0 4px 0 #9c2913}
@@ -156,7 +157,7 @@ dd{margin:0;display:flex;align-items:center;gap:10px;font-weight:900;text-align:
 dialog{border:1.5px solid var(--edge);border-radius:20px;background:var(--ground);color:var(--onground);padding:24px;width:min(94vw,440px)}
 dialog[open]{display:grid;gap:18px}
 dialog::backdrop{background:#070a1cb8}
-#prefs{width:min(94vw,640px)}#prefs::backdrop{background:#070a1c59}
+#prefs{width:min(94vw,640px)}#prefs>.row{position:sticky;bottom:-24px;margin:0 -24px -24px;padding:10px 24px 22px;background:var(--ground)}#prefs::backdrop{background:#070a1c59}
 dialog .seg label{flex:1;padding:0 6px}
 @media(hover:hover){button:not(:disabled):hover{filter:brightness(1.1)}}
 @media(hover:none){#keys{display:none}}
