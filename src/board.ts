@@ -73,8 +73,11 @@ export function draw(svg: SVGSVGElement, g: View) {
   let back = '', text = '';
   for (let i = 0; i < n * n; i++) {
     const x = (i % n) * U, y = Math.floor(i / n) * U;
-    const fill = i === sel ? 'sel' : digit && v[i] === digit ? 'same' : g.guide && sel >= 0 && g.sees[sel * n * n + i] ? 'peer' : 'tint' + tint[p.regions[i]];
-    back += `<rect x="${x}" y="${y}" width="${U}" height="${U}" style="fill:var(--${fill})"/>`;
+    const fill = i === sel ? 'sel' : digit && v[i] === digit ? 'same' : 'tint' + tint[p.regions[i]];
+    const box = `<rect x="${x}" y="${y}" width="${U}" height="${U}" style="fill:var(--`;
+    back += `${box}${fill})"/>`;
+    // Durchsichtiger Schleier statt eigener Farbe: die Gebietsfarbe bleibt erkennbar.
+    if (fill[0] === 't' && g.guide && sel >= 0 && g.sees[sel * n * n + i]) back += `${box}peer)"/>`;
     if (v[i]) {
       const bad = g.showErrors && i !== g.open && v[i] !== p.solution[i], cy = y + U / 2 + (killer ? 4 : 0);
       text += `<text class="${p.givens[i] ? 'given' : bad ? 'wrong' : 'mine'}${i === g.fresh ? ' pop' : ''}" x="${x + U / 2}" y="${cy + 13}" font-size="${v[i] > 9 ? 33 : 38}">${v[i]}</text>`;
